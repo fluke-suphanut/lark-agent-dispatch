@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template. Replace REPO_DIR and NODE_BIN with absolute paths, then copy to ~/Library/LaunchAgents/. -->
+<plist version="1.0">
+<dict>
+	<key>KeepAlive</key>
+	<false/>
+	<key>Label</key>
+	<string>com.example.lark-agent-dispatch</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>NODE_BIN</string>
+		<string>--env-file=REPO_DIR/.env</string>
+		<string>REPO_DIR/direct_bot.js</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>REPO_DIR/state/bot.stderr.log</string>
+	<key>StandardOutPath</key>
+	<string>REPO_DIR/state/bot.stdout.log</string>
+	<key>ThrottleInterval</key>
+	<integer>300</integer>
+	<key>WorkingDirectory</key>
+	<string>REPO_DIR</string>
+</dict>
+</plist>

@@ -1,0 +1,723 @@
+{
+  "name": "Lark dispatch Personal Bot (draft)",
+  "nodes": [
+    {
+      "id": "lark-dispatch-1",
+      "name": "Lark webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -820,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lark-dispatch-personal",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "lark-dispatch-personal"
+    },
+    {
+      "id": "lark-dispatch-2",
+      "name": "Parse Lark event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -600,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "function parseLarkEvent(webhook, settings) {\n  const body = webhook && typeof webhook.body === 'object' ? webhook.body : {};\n  const header = body.header || {};\n  const expectedToken = String(settings.verificationToken || '');\n  const receivedToken = String(header.token || body.token || '');\n  const ignored = (reason) => ({ action: 'ignore', reason, httpStatus: 200, response: {} });\n\n  if (!expectedToken || !receivedToken || receivedToken !== expectedToken) {\n    return { action: 'reject', reason: 'invalid_token', httpStatus: 403, response: {} };\n  }\n  if (body.type === 'url_verification') {\n    const challenge = body.challenge;\n    if (typeof challenge !== 'string' || !challenge) {\n      return { action: 'reject', reason: 'invalid_challenge', httpStatus: 400, response: {} };\n    }\n    return { action: 'challenge', httpStatus: 200, response: { challenge } };\n  }\n  if (header.app_id !== settings.appId || header.event_type !== 'im.message.receive_v1') {\n    return ignored('unrelated_event');\n  }\n\n  return parseTrustedMessage(body.event, settings, header.event_id || '');\n}\n\n// Call this only with an event authenticated by Lark's WebSocket SDK.\nfunction parseTrustedMessage(input, settings, eventId = '') {\n  const event = input || {};\n  const message = event.message || {};\n  const sender = event.sender?.sender_id?.open_id;\n  const ignored = (reason) => ({ action: 'ignore', reason, httpStatus: 200, response: {} });\n  if (sender !== settings.allowedOpenId || message.chat_type !== 'p2p') {\n    return ignored('unauthorized_sender_or_chat');\n  }\n  if (message.message_type !== 'text' || !/^om_[A-Za-z0-9_-]{6,96}$/.test(message.message_id || '')) {\n    return ignored('unsupported_message');\n  }\n  let content;\n  try {\n    content = JSON.parse(message.content || '{}').text;\n  } catch {\n    return ignored('invalid_content');\n  }\n  if (typeof content !== 'string' || content.length > 2300) {\n    return ignored('invalid_text');\n  }\n  const text = content.trim();\n  const base = {\n    httpStatus: 200,\n    response: {},\n    sender_open_id: sender,\n    message_id: message.message_id,\n    event_id: eventId,\n  };\n\n  const newTask = text.match(/^งาน\\s+(web-app|infra-config|team-notes|api-service|data-pipeline)\\s+(inspect|draft)\\s+([\\s\\S]+)$/i);\n  if (newTask) {\n    const task = newTask[3].trim();\n    if (!task || task.length > 2000) {\n      return { ...base, action: 'help', reply_text: 'คำขอยาวเกิน 2,000 ตัวอักษร' };\n    }\n    return {\n      ...base,\n      action: 'new',\n      request_id: message.message_id,\n      repo: newTask[1].toLowerCase(),\n      kind: newTask[2].toLowerCase(),\n      task_text: task,\n      status: 'pending_review',\n      reply_text: `คำขอ ${message.message_id} รอตรวจ: ${newTask[1]} / ${newTask[2]}\\nส่ง “ยืนยัน ${message.message_id}” เพื่อเริ่ม หรือ “ปฏิเสธ ${message.message_id}”`,\n    };\n  }\n\n  const decision = text.match(/^(ยืนยัน|ปฏิเสธ|สถานะ)\\s+(om_[A-Za-z0-9_-]{6,96})$/);\n  if (decision) {\n    const action = { ยืนยัน: 'approve', ปฏิเสธ: 'decline', สถานะ: 'status' }[decision[1]];\n    return {\n      ...base,\n      action,\n      request_id: decision[2],\n      approved_by: action === 'approve' ? sender : '',\n      approved_at: action === 'approve' ? new Date().toISOString() : '',\n      reply_text: action === 'approve' ? `อนุมัติคำขอ ${decision[2]} แล้ว` : action === 'decline' ? `ปฏิเสธคำขอ ${decision[2]} แล้ว` : '',\n    };\n  }\n  const chat = text.match(/^ถาม\\s+([\\s\\S]+)$/);\n  if (chat && chat[1].trim()) {\n    return { ...base, action: 'chat', question: chat[1].trim() };\n  }\n  return { ...base, action: 'help', reply_text: 'รูปแบบ: ถาม <คำถาม> · งาน <repo> <inspect|draft> <คำสั่ง> · ยืนยัน <รหัส> · ปฏิเสธ <รหัส> · สถานะ <รหัส>' };\n}\n\n\nconst settings = { verificationToken: 'CONFIGURE_LARK_VERIFICATION_TOKEN', appId: 'CONFIGURE_LARK_APP_ID', allowedOpenId: 'CONFIGURE_OWNER_OPEN_ID' };\nreturn { json: parseLarkEvent($json, settings) };"
+      }
+    },
+    {
+      "id": "lark-dispatch-3",
+      "name": "Acknowledge Lark",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        -380,
+        -100
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.response || {}) }}",
+        "options": {
+          "responseCode": "={{ $json.httpStatus || 200 }}"
+        }
+      }
+    },
+    {
+      "id": "lark-dispatch-4",
+      "name": "Route command",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        -160,
+        0
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "new",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "new"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "approve",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "approve"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "decline",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "decline"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "status",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "status"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "chat",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "chat"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "help",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "help"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "lark-dispatch-5",
+      "name": "Only new request IDs",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        80,
+        -600
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "rowNotExists",
+        "dataTableId": {
+          "__rl": true,
+          "value": "CONFIGURE_DATA_TABLE_ID",
+          "mode": "list",
+          "cachedResultName": "LarkDispatchRequests"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "request_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.request_id }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "lark-dispatch-6",
+      "name": "Queue request for review",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        300,
+        -600
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "CONFIGURE_DATA_TABLE_ID",
+          "mode": "list",
+          "cachedResultName": "LarkDispatchRequests"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "request_id": "={{ $json.request_id }}",
+            "status": "={{ $json.status }}",
+            "sender_open_id": "={{ $json.sender_open_id }}",
+            "repo": "={{ $json.repo }}",
+            "kind": "={{ $json.kind }}",
+            "task_text": "={{ $json.task_text }}"
+          }
+        }
+      }
+    },
+    {
+      "id": "lark-dispatch-7",
+      "name": "Approve reviewed request",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        80,
+        -360
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "value": "CONFIGURE_DATA_TABLE_ID",
+          "mode": "list",
+          "cachedResultName": "LarkDispatchRequests"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "request_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Parse Lark event').first().json.request_id }}"
+            },
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "pending_review"
+            },
+            {
+              "keyName": "sender_open_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Parse Lark event').first().json.sender_open_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "approved",
+            "approved_by": "={{ $('Parse Lark event').first().json.approved_by }}",
+            "approved_at": "={{ $('Parse Lark event').first().json.approved_at }}"
+          }
+        }
+      }
+    },
+    {
+      "id": "lark-dispatch-8",
+      "name": "Decline request",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        80,
+        -120
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "value": "CONFIGURE_DATA_TABLE_ID",
+          "mode": "list",
+          "cachedResultName": "LarkDispatchRequests"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "request_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Parse Lark event').first().json.request_id }}"
+            },
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "pending_review"
+            },
+            {
+              "keyName": "sender_open_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Parse Lark event').first().json.sender_open_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "declined"
+          }
+        }
+      }
+    },
+    {
+      "id": "lark-dispatch-9",
+      "name": "Read request status",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        80,
+        120
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "CONFIGURE_DATA_TABLE_ID",
+          "mode": "list",
+          "cachedResultName": "LarkDispatchRequests"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "request_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Parse Lark event').first().json.request_id }}"
+            },
+            {
+              "keyName": "sender_open_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Parse Lark event').first().json.sender_open_id }}"
+            }
+          ]
+        },
+        "returnAll": false,
+        "limit": 1
+      }
+    },
+    {
+      "id": "lark-dispatch-10",
+      "name": "Ask LLM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        80,
+        360
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://llm-gateway.example.invalid/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({model: 'CONFIGURE_MODEL', temperature: 0.2, max_tokens: 700, messages: [{role: 'system', content: 'คุณเป็นผู้ช่วยงานส่วนตัว ตอบกระชับเป็นภาษาไทย ห้ามอ้างว่าทำงานใน Orca แล้วถ้าไม่มีผลจริง ห้ามเปิดเผย secrets หรือข้อมูลที่ไม่ได้ให้ในคำถาม'}, {role: 'user', content: $('Parse Lark event').first().json.question}]}) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "CONFIGURE_LLM_BEARER_CREDENTIAL",
+          "name": "LLM gateway key"
+        }
+      }
+    },
+    {
+      "id": "lark-dispatch-11",
+      "name": "Prepare Lark reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const request = $('Parse Lark event').first().json;\nlet reply = request.reply_text || '';\nif (request.action === 'status') reply = 'คำขอ ' + request.request_id + ': ' + ($json.status || 'ไม่พบ');\nif (request.action === 'chat') reply = String($json.choices?.[0]?.message?.content || 'โมเดลยังไม่ส่งคำตอบ').slice(0, 1500);\nreturn { json: { receiver: request.sender_open_id, reply_text: reply } };"
+      }
+    },
+    {
+      "id": "lark-dispatch-12",
+      "name": "Get Lark app token",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        740,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://open.larksuite.com/open-apis/auth/v3/tenant_access_token/internal",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "credentials": {
+        "httpCustomAuth": {
+          "id": "CONFIGURE_LARK_APP_CREDENTIAL",
+          "name": "Lark app ID and secret"
+        }
+      }
+    },
+    {
+      "id": "lark-dispatch-13",
+      "name": "Check Lark token",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        940,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "if ($json.code !== 0 || typeof $json.tenant_access_token !== 'string' || !$json.tenant_access_token) throw new Error('Lark token request failed'); return { json: $json };"
+      }
+    },
+    {
+      "id": "lark-dispatch-14",
+      "name": "Send Lark DM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1160,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://open.larksuite.com/open-apis/im/v1/messages?receive_id_type=open_id",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $json.tenant_access_token }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json; charset=utf-8"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ receive_id: $('Prepare Lark reply').first().json.receiver, msg_type: 'text', content: JSON.stringify({ text: $('Prepare Lark reply').first().json.reply_text }) }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      }
+    },
+    {
+      "id": "lark-dispatch-15",
+      "name": "Check Lark delivery",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1380,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "if ($json.code !== 0) throw new Error('Lark message delivery failed'); return { json: { delivered: true } };"
+      }
+    }
+  ],
+  "connections": {
+    "Lark webhook": {
+      "main": [
+        [
+          {
+            "node": "Parse Lark event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Lark event": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge Lark",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acknowledge Lark": {
+      "main": [
+        [
+          {
+            "node": "Route command",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route command": {
+      "main": [
+        [
+          {
+            "node": "Only new request IDs",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Approve reviewed request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Decline request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Read request status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ask LLM",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Lark reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Only new request IDs": {
+      "main": [
+        [
+          {
+            "node": "Queue request for review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Queue request for review": {
+      "main": [
+        [
+          {
+            "node": "Prepare Lark reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approve reviewed request": {
+      "main": [
+        [
+          {
+            "node": "Prepare Lark reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decline request": {
+      "main": [
+        [
+          {
+            "node": "Prepare Lark reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read request status": {
+      "main": [
+        [
+          {
+            "node": "Prepare Lark reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask LLM": {
+      "main": [
+        [
+          {
+            "node": "Prepare Lark reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Lark reply": {
+      "main": [
+        [
+          {
+            "node": "Get Lark app token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Lark app token": {
+      "main": [
+        [
+          {
+            "node": "Check Lark token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Lark token": {
+      "main": [
+        [
+          {
+            "node": "Send Lark DM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Lark DM": {
+      "main": [
+        [
+          {
+            "node": "Check Lark delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none"
+  },
+  "pinData": {},
+  "tags": []
+}

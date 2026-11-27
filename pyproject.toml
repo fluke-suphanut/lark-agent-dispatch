@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lark-agent-dispatch"
+version = "0.1.0"
+description = "Lark bot that answers questions and dispatches owner-approved tasks to coding agents"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+lark-dispatch-runner = "lark_dispatch.runner:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

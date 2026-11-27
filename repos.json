@@ -1,0 +1,7 @@
+{
+  "web-app": "/srv/repos/web-app",
+  "api-service": "/srv/repos/api-service",
+  "data-pipeline": "/srv/repos/data-pipeline",
+  "infra-config": "/srv/repos/infra-config",
+  "team-notes": "/srv/repos/team-notes"
+}

@@ -1,0 +1,14 @@
+{
+  "name": "lark-agent-dispatch",
+  "private": true,
+  "version": "0.1.0",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "enroll:owner": "node --env-file=.env owner_enroll.js",
+    "start:direct": "node --env-file=.env direct_bot.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "@larksuiteoapi/node-sdk": "1.76.0"
+  }
+}
