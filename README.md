@@ -4,7 +4,7 @@
 
 A private Lark bot that answers questions through an LLM gateway and starts coding agents only after you approve the request.
 
-You send a task from your phone. The bot queues it and shows you the request ID. Nothing runs until you reply `ยืนยัน <id>` from the same account. The agent then works in its own git worktree and stops before any merge, deploy, or server change. When it finishes, the bot sends you a short, filtered summary.
+You send a task from your phone. The bot queues it and shows you the request ID. Nothing runs until you reply `ยืนยัน <id>` (approve) from the same account. The agent then works in its own git worktree and stops before any merge, deploy, or server change. When it finishes, the bot sends you a short, filtered summary.
 
 Portfolio: https://suphanut.pages.dev
 
@@ -23,9 +23,9 @@ The agent's final answer passes a filter before it reaches Lark. If the answer c
 flowchart LR
 	L[Lark private chat] --> W[direct_bot.js: Lark WebSocket SDK]
 	W --> P[Check owner Open ID and private chat]
-	P -->|ถาม| M[LLM gateway]
-	P -->|งาน| Q[SQLite: pending_review]
-	Q -->|ยืนยัน from the same owner| A[approved]
+	P -->|ask| M[LLM gateway]
+	P -->|task| Q[SQLite: pending_review]
+	Q -->|approve, from the same owner| A[approved]
 	A --> R[Dispatch to an Orca worktree]
 	R --> O[Coding agent]
 	O --> C[Completion check, once a minute]
@@ -43,7 +43,7 @@ flowchart LR
 | Chief mode (draft) | `src/lark_dispatch/chief_*.py` | A plan, verify, and accept state machine for multi-agent work. See [the spec](specs/lark-chief-specialist-orchestration.md). |
 | n8n draft | `n8n/lark_dispatch_workflow.json` | An inactive n8n version of the same flow. It is optional. |
 
-The commands are in Thai because the original user writes in Thai:
+The bot expects these commands in Thai, because the original user writes in Thai. Type the Thai word exactly as shown:
 
 | Command | Meaning | Effect |
 | --- | --- | --- |
@@ -87,10 +87,10 @@ You need Node.js 22, Python 3.9 or later, a Lark custom app with bot and WebSock
 	npm run enroll:owner
 	```
 
-	The script prints a one-time code. Send `ผูก <code>` to the bot in a private chat. The script prints your Open ID.
+	The script prints a one-time code (the prompt is in Thai). Send `ผูก <code>` (bind) to the bot in a private chat. The script prints your Open ID.
 
 6. Set `LARK_DISPATCH_ALLOWED_OPEN_ID` in `.env` to that Open ID.
-7. List the repositories that agents may work in. Edit `repos.json`, and edit the same names in the `งาน` pattern in `n8n/parse_lark_event.js`.
+7. List the repositories that agents may work in. Edit `repos.json`, and edit the same names in the `งาน` (task) pattern in `n8n/parse_lark_event.js`.
 8. Start the bot:
 
 	```sh
@@ -115,6 +115,15 @@ Bot:  คำขอ om_0000000001: agent จบรอบแล้ว
       The test depends on wall-clock time. A draft fix is in the worktree.
       Worktree: /srv/worktrees/lark-3f2a1b9c0d4e
 ```
+
+The bot replies in Thai. Its replies above mean:
+
+| Literal text | English |
+| --- | --- |
+| `คำขอ om_0000000001 รอตรวจ: web-app / inspect` | Request om_0000000001 is waiting for review: web-app / inspect |
+| `ส่ง “ยืนยัน om_0000000001” เพื่อเริ่ม หรือ “ปฏิเสธ om_0000000001”` | Send `ยืนยัน om_0000000001` to start, or `ปฏิเสธ om_0000000001` to decline |
+| `คำขอ om_0000000001: dispatched` | Request om_0000000001: dispatched |
+| `คำขอ om_0000000001: agent จบรอบแล้ว` | Request om_0000000001: the agent finished its run |
 
 ## Limits
 
